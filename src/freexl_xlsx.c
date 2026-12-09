@@ -512,14 +512,15 @@ xlsx_is_datetime (xlsx_workbook * workbook, int style)
 {
 /* checking for a DATETIME cell value */
     int is_datetime = 0;
-	/* JASP: disable datatime detection for now
+    /* JASP: re-enable datatime detection so DATE/DATETIME/TIME cells are
+     * reported via FREEXL_CELL_DATE / FREEXL_CELL_DATETIME / FREEXL_CELL_TIME
+     * instead of arriving as plain serial numbers. */
     if (style >= 0 && style < workbook->n_styles)
       {
 	  xlsx_style *stl = workbook->styles + style;
 	  if (stl->formatRef != NULL)
 	      is_datetime = stl->formatRef->is_datetime;
       }
-	*/
     return is_datetime;
 }
 
