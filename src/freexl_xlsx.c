@@ -1294,6 +1294,23 @@ do_fetch_xlsx_shared_strings (unzFile uf, xlsx_workbook * workbook)
 	unzCloseCurrentFile (uf);
 }
 
+static char
+xlsx_format_nearby_letter (const char *code, int pos, int len, int forward)
+{
+/* scanning a format string for the nearest format letter (d/m/y/h/s):
+ * quoted literals and backslash-escaped chars are not format tokens,
+ * so they stop the scan */
+    while (pos >= 0 && pos < len)
+      {
+	  char c = forward ? code[pos++] : code[--pos];
+	  if (c == '"' || c == '\\')
+	      return 0;
+	  if (c == 'd' || c == 'm' || c == 'y' || c == 'h' || c == 's')
+	      return c;
+      }
+    return 0;
+}
+
 static int
 parse_xlsx_format (const char *code)
 {
@@ -1304,10 +1321,31 @@ parse_xlsx_format (const char *code)
     int len = strlen (code);
     for (i = 0; i < len; i++)
       {
-	  if (code[i] == 'd' || code[i] == 'm' || code[i] == 'y')
+	  if (code[i] == 'd' || code[i] == 'y')
 	      is_date = 1;
-	  if (code[i] == 'h' || code[i] == 's')
+	  else if (code[i] == 'h' || code[i] == 's')
 	      is_time = 1;
+	  else if (code[i] == 'm')
+	    {
+		/* 'm' may stand for Month or for Minute:
+		 * ECMA-376 resolves the ambiguity by position -
+		 * an 'm' (or a run of consecutive 'm', counting as
+		 * a single token) directly following 'h' or directly
+		 * followed by 's' is a Minute token, e.g. "h:mm:ss"
+		 * or "mm:ss"; any other 'm' is a Month token */
+		int j = i;
+		char prev;
+		char next;
+		while (j < len && code[j] == 'm')
+		    j++;
+		prev = xlsx_format_nearby_letter (code, i - 1, len, 0);
+		next = xlsx_format_nearby_letter (code, j, len, 1);
+		if (prev == 'h' || next == 's')
+		    is_time = 1;
+		else
+		    is_date = 1;
+		i = j - 1;
+	    }
       }
     if (is_date && is_time)
 	return XLSX_DATE_AND_TIME;
