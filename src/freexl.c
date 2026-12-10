@@ -5354,6 +5354,12 @@ get_cell_value_xlsx (xlsx_workbook * workbook, unsigned int row,
 					value = 0.0;
 					count = 0;
 				    }
+				  if (workbook->date_mode)
+				    {
+					/* JASP: XLSX 1904 date system was used in old versions of macOS MS-Office; serial 0 = 1904-01-01 */
+					year = 1904;
+					count += 1;
+				    }
 				  compute_time (&hh, &mm, &ss, value);
 				  compute_date (&year, &month, &day, count);
 				  if (p_col->is_datetime == XLSX_DATE_SIMPLE)

@@ -160,6 +160,7 @@ alloc_workbook ()
     wb->styles = NULL;
     wb->first_date = NULL;
     wb->last_date = NULL;
+    wb->date_mode = 0;
     wb->error = 0;
     wb->WorkbookRelsZipEntry = NULL;
     wb->SharedStringsZipEntry = NULL;
@@ -512,14 +513,15 @@ xlsx_is_datetime (xlsx_workbook * workbook, int style)
 {
 /* checking for a DATETIME cell value */
     int is_datetime = 0;
-	/* JASP: disable datatime detection for now
+    /* JASP: re-enable datatime detection so DATE/DATETIME/TIME cells are
+     * reported via FREEXL_CELL_DATE / FREEXL_CELL_DATETIME / FREEXL_CELL_TIME
+     * instead of arriving as plain serial numbers. */
     if (style >= 0 && style < workbook->n_styles)
       {
 	  xlsx_style *stl = workbook->styles + style;
 	  if (stl->formatRef != NULL)
 	      is_datetime = stl->formatRef->is_datetime;
       }
-	*/
     return is_datetime;
 }
 
@@ -963,6 +965,27 @@ worksheets_start_tag (void *data, const char *el, const char **attr)
     xlsx_workbook *workbook = (xlsx_workbook *) data;
     if (strcmp (el, "workbook") == 0)
 	workbook->WorksheetsOk = 1;
+    if (strcmp (el, "workbookPr") == 0)
+      {
+	  /* JASP: honor the 1904 date system (workbookPr date1904="1") was used in old versions of macOS MS-Office*/
+	  while (*attrib != NULL)
+	    {
+		if ((count % 2) == 0)
+		    k = *attrib;
+		else
+		  {
+		      v = *attrib;
+		      if (strcmp (k, "date1904") == 0)
+			{
+			  if (strcmp (v, "1") == 0
+			      || strcasecmp (v, "true") == 0)
+			      workbook->date_mode = 1;
+			}
+		  }
+		attrib++;
+		count++;
+	    }
+      }
     if (strcmp (el, "sheets") == 0)
       {
 	  if (workbook->WorksheetsOk == 1)
@@ -1293,6 +1316,23 @@ do_fetch_xlsx_shared_strings (unzFile uf, xlsx_workbook * workbook)
 	unzCloseCurrentFile (uf);
 }
 
+static char
+xlsx_format_nearby_letter (const char *code, int pos, int len, int forward)
+{
+/* scanning a format string for the nearest format letter (d/m/y/h/s):
+ * quoted literals and backslash-escaped chars are not format tokens,
+ * so they stop the scan */
+    while (pos >= 0 && pos < len)
+      {
+	  char c = forward ? code[pos++] : code[--pos];
+	  if (c == '"' || c == '\\')
+	      return 0;
+	  if (c == 'd' || c == 'm' || c == 'y' || c == 'h' || c == 's')
+	      return c;
+      }
+    return 0;
+}
+
 static int
 parse_xlsx_format (const char *code)
 {
@@ -1303,10 +1343,31 @@ parse_xlsx_format (const char *code)
     int len = strlen (code);
     for (i = 0; i < len; i++)
       {
-	  if (code[i] == 'd' || code[i] == 'm' || code[i] == 'y')
+	  if (code[i] == 'd' || code[i] == 'y')
 	      is_date = 1;
-	  if (code[i] == 'h' || code[i] == 's')
+	  else if (code[i] == 'h' || code[i] == 's')
 	      is_time = 1;
+	  else if (code[i] == 'm')
+	    {
+		/* 'm' may stand for Month or for Minute:
+		 * ECMA-376 resolves the ambiguity by position -
+		 * an 'm' (or a run of consecutive 'm', counting as
+		 * a single token) directly following 'h' or directly
+		 * followed by 's' is a Minute token, e.g. "h:mm:ss"
+		 * or "mm:ss"; any other 'm' is a Month token */
+		int j = i;
+		char prev;
+		char next;
+		while (j < len && code[j] == 'm')
+		    j++;
+		prev = xlsx_format_nearby_letter (code, i - 1, len, 0);
+		next = xlsx_format_nearby_letter (code, j, len, 1);
+		if (prev == 'h' || next == 's')
+		    is_time = 1;
+		else
+		    is_date = 1;
+		i = j - 1;
+	    }
       }
     if (is_date && is_time)
 	return XLSX_DATE_AND_TIME;
@@ -1315,6 +1376,41 @@ parse_xlsx_format (const char *code)
     if (is_time)
 	return XLSX_TIME_SIMPLE;
     return XLSX_DATE_NONE;
+}
+
+/*
+ * the built-in number formats defined by ECMA-376 (Part 1, 18.8.30):
+ * styles.xml never declares any formatCode for these, so they can
+ * only be resolved by their numFmtId
+ */
+static xlsx_format builtin_xlsx_formats[] = {
+    {14, XLSX_DATE_SIMPLE},	/* mm-dd-yy */
+    {15, XLSX_DATE_SIMPLE},	/* d-mmm-yy */
+    {16, XLSX_DATE_SIMPLE},	/* d-mmm */
+    {17, XLSX_DATE_SIMPLE},	/* mmm-yy */
+    {18, XLSX_TIME_SIMPLE},	/* h:mm AM/PM */
+    {19, XLSX_TIME_SIMPLE},	/* h:mm:ss AM/PM */
+    {20, XLSX_TIME_SIMPLE},	/* h:mm */
+    {21, XLSX_TIME_SIMPLE},	/* h:mm:ss */
+    {22, XLSX_DATE_AND_TIME},	/* m/d/yyyy h:mm */
+    {45, XLSX_TIME_SIMPLE},	/* mm:ss */
+    {46, XLSX_TIME_SIMPLE},	/* [h]:mm:ss */
+    {47, XLSX_TIME_SIMPLE},	/* mmss.0 */
+};
+
+static xlsx_format *
+find_builtin_xlsx_format (int id)
+{
+/* searching for one of the built-in (number) Formats */
+    int i;
+    int n = sizeof (builtin_xlsx_formats) / sizeof (xlsx_format);
+    for (i = 0; i < n; i++)
+      {
+	  xlsx_format *fmt = builtin_xlsx_formats + i;
+	  if (fmt->fmtId == id)
+	      return fmt;
+      }
+    return NULL;
 }
 
 static xlsx_format *
@@ -1328,7 +1424,10 @@ find_xlsx_format (xlsx_workbook * workbook, int id)
 	  if (fmt->fmtId == id)
 	      return fmt;
       }
-    return NULL;
+    /* formats declared in <numFmts> are custom formats (numFmtId >= 164):
+     * anything else is one of the built-in formats, which have no
+     * formatCode declared in styles.xml */
+    return find_builtin_xlsx_format (id);
 }
 
 static void
@@ -1385,7 +1484,7 @@ styles_start_tag (void *data, const char *el, const char **attr)
 	      && workbook->next_format < workbook->n_formats)
 	    {
 		int id = -1;
-		const char *code;
+		const char *code = NULL;
 		while (*attrib != NULL)
 		  {
 		      if ((count % 2) == 0)
