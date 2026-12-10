@@ -413,6 +413,7 @@ typedef struct xlsx_workbook_struct
     xlsx_style *styles;
     xml_datetime *first_date;
     xml_datetime *last_date;
+    int date_mode;          /* the XLSX date-mode: 0=1900-Jan-01; 1=1904-Jan-01; */
     int error;
     char *WorkbookRelsZipEntry;
     char *SharedStringsZipEntry;

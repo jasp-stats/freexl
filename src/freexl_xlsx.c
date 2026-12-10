@@ -160,6 +160,7 @@ alloc_workbook ()
     wb->styles = NULL;
     wb->first_date = NULL;
     wb->last_date = NULL;
+    wb->date_mode = 0;
     wb->error = 0;
     wb->WorkbookRelsZipEntry = NULL;
     wb->SharedStringsZipEntry = NULL;
@@ -964,6 +965,27 @@ worksheets_start_tag (void *data, const char *el, const char **attr)
     xlsx_workbook *workbook = (xlsx_workbook *) data;
     if (strcmp (el, "workbook") == 0)
 	workbook->WorksheetsOk = 1;
+    if (strcmp (el, "workbookPr") == 0)
+      {
+	  /* JASP: honor the 1904 date system (workbookPr date1904="1") was used in old versions of macOS MS-Office*/
+	  while (*attrib != NULL)
+	    {
+		if ((count % 2) == 0)
+		    k = *attrib;
+		else
+		  {
+		      v = *attrib;
+		      if (strcmp (k, "date1904") == 0)
+			{
+			  if (strcmp (v, "1") == 0
+			      || strcasecmp (v, "true") == 0)
+			      workbook->date_mode = 1;
+			}
+		  }
+		attrib++;
+		count++;
+	    }
+      }
     if (strcmp (el, "sheets") == 0)
       {
 	  if (workbook->WorksheetsOk == 1)
