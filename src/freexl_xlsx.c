@@ -1318,6 +1318,41 @@ parse_xlsx_format (const char *code)
     return XLSX_DATE_NONE;
 }
 
+/*
+ * the built-in number formats defined by ECMA-376 (Part 1, 18.8.30):
+ * styles.xml never declares any formatCode for these, so they can
+ * only be resolved by their numFmtId
+ */
+static xlsx_format builtin_xlsx_formats[] = {
+    {14, XLSX_DATE_SIMPLE},	/* mm-dd-yy */
+    {15, XLSX_DATE_SIMPLE},	/* d-mmm-yy */
+    {16, XLSX_DATE_SIMPLE},	/* d-mmm */
+    {17, XLSX_DATE_SIMPLE},	/* mmm-yy */
+    {18, XLSX_TIME_SIMPLE},	/* h:mm AM/PM */
+    {19, XLSX_TIME_SIMPLE},	/* h:mm:ss AM/PM */
+    {20, XLSX_TIME_SIMPLE},	/* h:mm */
+    {21, XLSX_TIME_SIMPLE},	/* h:mm:ss */
+    {22, XLSX_DATE_AND_TIME},	/* m/d/yyyy h:mm */
+    {45, XLSX_TIME_SIMPLE},	/* mm:ss */
+    {46, XLSX_TIME_SIMPLE},	/* [h]:mm:ss */
+    {47, XLSX_TIME_SIMPLE},	/* mmss.0 */
+};
+
+static xlsx_format *
+find_builtin_xlsx_format (int id)
+{
+/* searching for one of the built-in (number) Formats */
+    int i;
+    int n = sizeof (builtin_xlsx_formats) / sizeof (xlsx_format);
+    for (i = 0; i < n; i++)
+      {
+	  xlsx_format *fmt = builtin_xlsx_formats + i;
+	  if (fmt->fmtId == id)
+	      return fmt;
+      }
+    return NULL;
+}
+
 static xlsx_format *
 find_xlsx_format (xlsx_workbook * workbook, int id)
 {
@@ -1329,7 +1364,10 @@ find_xlsx_format (xlsx_workbook * workbook, int id)
 	  if (fmt->fmtId == id)
 	      return fmt;
       }
-    return NULL;
+    /* formats declared in <numFmts> are custom formats (numFmtId >= 164):
+     * anything else is one of the built-in formats, which have no
+     * formatCode declared in styles.xml */
+    return find_builtin_xlsx_format (id);
 }
 
 static void
@@ -1386,7 +1424,7 @@ styles_start_tag (void *data, const char *el, const char **attr)
 	      && workbook->next_format < workbook->n_formats)
 	    {
 		int id = -1;
-		const char *code;
+		const char *code = NULL;
 		while (*attrib != NULL)
 		  {
 		      if ((count % 2) == 0)
